@@ -1,0 +1,87 @@
+name: Send Firebase Push Notifications
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Заголовок уведомления"
+        required: true
+        default: "Привет из GitHub Actions!"
+      body:
+        description: "Текст уведомления"
+        required: true
+        default: "Массовая рассылка всем токенам из Firestore"
+  schedule:
+    - cron: "0 9 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  send-push:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Firebase Admin SDK
+        run: pip install firebase-admin
+
+      - name: Read tokens and send push notifications
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PUSH_TITLE: ${{ github.event.inputs.title || 'Ежедневное уведомление' }}
+          PUSH_BODY: ${{ github.event.inputs.body || 'Автоматическая рассылка по расписанию' }}
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import firebase_admin
+          from firebase_admin import credentials, firestore, messaging
+
+          key = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT"])
+          firebase_admin.initialize_app(credentials.Certificate(key))
+
+          db = firestore.client()
+
+          docs = db.collection("fcm_tokens").stream()
+          tokens = []
+          for doc in docs:
+              data = doc.to_dict()
+              token = data.get("token")
+              if token:
+                  tokens.append(token)
+
+          print(f"Найдено токенов: {len(tokens)}")
+
+          if not tokens:
+              print("Нет токенов для отправки.")
+              raise SystemExit(0)
+
+          title = os.environ["PUSH_TITLE"]
+          body = os.environ["PUSH_BODY"]
+
+          total_success = 0
+          total_failure = 0
+
+          for i in range(0, len(tokens), 500):
+              batch = tokens[i:i + 500]
+              message = messaging.MulticastMessage(
+                  notification=messaging.Notification(
+                      title=title,
+                      body=body,
+                  ),
+                  tokens=batch,
+              )
+              response = messaging.send_each_for_multicast(message)
+              total_success += response.success_count
+              total_failure += response.failure_count
+
+          print(f"Успешно отправлено: {total_success}, ошибок: {total_failure}")
+          PY
