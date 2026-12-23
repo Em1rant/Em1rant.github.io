@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -265,13 +266,26 @@ class _ExamListScreenState extends State<ExamListScreen> {
   }
 
   Future<void> _enablePush() async {
-    final messaging = FirebaseMessaging.instance;
-    final settings = await messaging.requestPermission();
-    if (settings.authorizationStatus == AuthorizationStatus.authorized) {
-      final token = await messaging.getToken(vapidKey: webVapidKey);
-      setState(() => _fcmToken = token);
+  final messaging = FirebaseMessaging.instance;
+  final settings = await messaging.requestPermission();
+  if (settings.authorizationStatus == AuthorizationStatus.authorized) {
+    final token = await messaging.getToken(vapidKey: webVapidKey);
+    if (token != null) {
+      final user = FirebaseAuth.instance.currentUser;
+      await FirebaseFirestore.instance
+          .collection('fcm_tokens')
+          .doc(token)
+          .set({
+        'token': token,
+        'uid': user?.uid ?? 'anonymous',
+        'email': user?.email ?? 'guest',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
     }
+    setState(() => _fcmToken = token);
   }
+}
+
 
   void _addItem() {
     final text = _controller.text.trim();
